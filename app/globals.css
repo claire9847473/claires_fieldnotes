@@ -1,5 +1,4 @@
 @import "tailwindcss";
-
 /* =================================
    FIELDNOTES — Design System
    ================================= */
@@ -72,4 +71,20 @@ body {
 
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+.fieldnotes-place-popup .maplibregl-popup-content {
+  background: #faf9f6;
+  color: #343832;
+  padding: 10px 16px;
+  border: 1px solid #e8e5df;
+  border-radius: 5px;
+  box-shadow: 0 3px 12px rgba(52, 56, 50, 0.12);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+.fieldnotes-place-popup .maplibregl-popup-tip {
+  border-top-color: #faf9f6;
 }
