@@ -5,6 +5,11 @@ import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import { setWorkerUrl } from "maplibre-gl";
 import type { Memory, Coordinates } from "../../data/memories";
+import type {
+    Feature as GeoJSONFeature,
+    FeatureCollection as GeoJSONFeatureCollection,
+    Geometry,
+} from "geojson";
 
 setWorkerUrl(
     new URL(
@@ -15,19 +20,12 @@ setWorkerUrl(
 
 type MapLevel = "world" | "china" | "province" | "city";
 
-type GeoFeature = {
-    type: "Feature";
-    properties: Record<string, any>;
-    geometry: {
-        type: string;
-        coordinates: any;
-    };
-};
+type GeoFeature = GeoJSONFeature<Geometry, Record<string, any>>;
 
-type FeatureCollection = {
-    type: "FeatureCollection";
-    features: GeoFeature[];
-};
+type FeatureCollection = GeoJSONFeatureCollection<
+    Geometry,
+    Record<string, any>
+>;
 
 type LocationSelection = {
     name: string;
@@ -67,14 +65,23 @@ function collectCoordinates(
     value.forEach((item) => collectCoordinates(item, points));
 }
 
-function getBounds(feature: GeoFeature) {
+function getBounds(
+    feature: GeoFeature
+): maplibregl.LngLatBounds | null {
     const points: [number, number][] = [];
 
-    collectCoordinates(feature.geometry.coordinates, points);
+    const geometry = feature.geometry;
+
+    if (!geometry || !("coordinates" in geometry)) {
+        return null;
+    }
+
+    collectCoordinates(geometry.coordinates, points);
 
     if (points.length === 0) return null;
 
     const bounds = new maplibregl.LngLatBounds();
+
     points.forEach((point) => bounds.extend(point));
 
     return bounds;
@@ -127,6 +134,7 @@ function getLocationGroups(memories: Memory[]): LocationGroup[] {
         }
 
         const [lng, lat] = memory.coordinates;
+
         const key =
             memory.locationId ||
             `${lng.toFixed(5)},${lat.toFixed(5)}`;
@@ -311,15 +319,25 @@ export default function MapCanvas({
             const points: [number, number][] = [];
 
             provinceData.features.forEach((feature) => {
-                collectCoordinates(feature.geometry.coordinates, points);
+                if (
+                    feature.geometry &&
+                    "coordinates" in feature.geometry
+                ) {
+                    collectCoordinates(
+                        feature.geometry.coordinates,
+                        points
+                    );
+                }
             });
 
             if (points.length === 0) return;
 
             const bounds = new maplibregl.LngLatBounds();
+
             points.forEach((point) => bounds.extend(point));
 
             clearMarkers();
+
             setProvinceName("");
             setCityName("");
             setMapLevel("china");
@@ -337,19 +355,23 @@ export default function MapCanvas({
             if (!bounds) return;
 
             const provinceCode = String(
-                feature.properties.adcode
+                feature.properties?.adcode ?? ""
             ).slice(0, 2);
 
             const cityData = cityDataRef.current;
             if (!cityData) return;
 
             const provinceCities = cityData.features.filter((city) =>
-                String(city.properties.adcode).startsWith(provinceCode)
+                String(city.properties?.adcode ?? "").startsWith(
+                    provinceCode
+                )
             );
 
             const citySource = map.getSource(
                 "cities"
-            ) as maplibregl.GeoJSONSource;
+            ) as maplibregl.GeoJSONSource | undefined;
+
+            if (!citySource) return;
 
             citySource.setData({
                 type: "FeatureCollection",
@@ -358,7 +380,9 @@ export default function MapCanvas({
 
             clearMarkers();
 
-            setProvinceName(String(feature.properties.name ?? ""));
+            setProvinceName(
+                String(feature.properties?.name ?? "")
+            );
             setCityName("");
             setMapLevel("province");
 
@@ -373,7 +397,7 @@ export default function MapCanvas({
             const bounds = getBounds(feature);
             if (!bounds) return;
 
-            setCityName(String(feature.properties.name ?? ""));
+            setCityName(String(feature.properties?.name ?? ""));
             setMapLevel("city");
 
             showMarkersInBounds(bounds);
@@ -396,11 +420,18 @@ export default function MapCanvas({
 
         map.on("load", async () => {
             try {
-                const [provinceResponse, cityResponse] =
-                    await Promise.all([
-                        fetch(`${process.env.NODE_ENV === "production" ? "/claires_fieldnotes" : ""}/data/china-provinces.geojson`),
-                        fetch(`${process.env.NODE_ENV === "production" ? "/claires_fieldnotes" : ""}/data/china-cities.geojson`),
-                    ]);
+                const basePath =
+                    process.env.NODE_ENV === "production"
+                        ? "/claires_fieldnotes"
+                        : "";
+
+                const [
+                    provinceResponse,
+                    cityResponse,
+                ] = await Promise.all([
+                    fetch(`${basePath}/data/china-provinces.geojson`),
+                    fetch(`${basePath}/data/china-cities.geojson`),
+                ]);
 
                 if (!provinceResponse.ok || !cityResponse.ok) {
                     throw new Error("Failed to load map data.");
@@ -470,14 +501,16 @@ export default function MapCanvas({
                     type: "geojson",
                     data: {
                         type: "FeatureCollection",
-                        features: [{
-                            type: "Feature",
-                            properties: { name: "中国" },
-                            geometry: {
-                                type: "Point",
-                                coordinates: [104.2, 35.8],
+                        features: [
+                            {
+                                type: "Feature",
+                                properties: { name: "中国" },
+                                geometry: {
+                                    type: "Point",
+                                    coordinates: [104.2, 35.8],
+                                },
                             },
-                        }],
+                        ],
                     },
                 });
 
@@ -563,7 +596,7 @@ export default function MapCanvas({
                     },
                 });
 
-                // One click handler: map picking takes priority over navigation.
+                // Map click: location picking takes priority.
                 map.on("click", (event) => {
                     if (pickingRef.current) {
                         const coordinates: Coordinates = [
@@ -583,9 +616,8 @@ export default function MapCanvas({
                     const currentLevel = levelRef.current;
 
                     if (currentLevel === "world") {
-                        const renderedFeatures = map.queryRenderedFeatures(
-                            event.point
-                        );
+                        const renderedFeatures =
+                            map.queryRenderedFeatures(event.point);
 
                         const chinaLabel = renderedFeatures.find(
                             (feature) =>
@@ -594,6 +626,7 @@ export default function MapCanvas({
                         );
 
                         if (chinaLabel) showChina();
+
                         return;
                     }
 
@@ -655,6 +688,7 @@ export default function MapCanvas({
                         map.getCanvas().style.cursor = overChina
                             ? "pointer"
                             : "";
+
                         return;
                     }
 
@@ -694,61 +728,66 @@ export default function MapCanvas({
 
         if (!map || !map.isStyleLoaded()) return;
 
-        if (levelRef.current === "city" && cityDataRef.current) {
-            const city = cityDataRef.current.features.find(
-                (feature) => feature.properties.name === cityName
-            );
-
-            if (city) {
-                const bounds = getBounds(city);
-                if (bounds) {
-                    // The map effect owns marker creation. Re-entering the
-                    // city view also refreshes markers from the latest memories.
-                    markersRef.current.forEach((marker) => marker.remove());
-                    markersRef.current = [];
-
-                    getLocationGroups(memories).forEach((group) => {
-                        if (!bounds.contains(group.coordinates)) return;
-
-                        const marker = new maplibregl.Marker({
-                            color: "#7c896d",
-                        })
-                            .setLngLat(group.coordinates)
-                            .addTo(map);
-
-                        const label = document.createElement("div");
-                        label.textContent = group.name;
-
-                        Object.assign(label.style, {
-                            display: "none",
-                            position: "absolute",
-                            bottom: "42px",
-                            left: "50%",
-                            transform: "translateX(-50%)",
-                            whiteSpace: "nowrap",
-                            background: "#E5E7DD",
-                            color: "#343832",
-                            padding: "9px 14px",
-                            borderRadius: "4px",
-                            fontSize: "13px",
-                            pointerEvents: "none",
-                        });
-
-                        marker.getElement().appendChild(label);
-                        marker.getElement().style.cursor = "pointer";
-
-                        marker.getElement().addEventListener("click", (event) => {
-                            event.stopPropagation();
-                            onLocationSelectRef.current(group);
-                            label.style.display =
-                                label.style.display === "block" ? "none" : "block";
-                        });
-
-                        markersRef.current.push(marker);
-                    });
-                }
-            }
+        if (levelRef.current !== "city" || !cityDataRef.current) {
+            return;
         }
+
+        const city = cityDataRef.current.features.find(
+            (feature) => feature.properties?.name === cityName
+        );
+
+        if (!city) return;
+
+        const bounds = getBounds(city as GeoFeature);
+        if (!bounds) return;
+
+        markersRef.current.forEach((marker) => marker.remove());
+        markersRef.current = [];
+
+        getLocationGroups(memories).forEach((group) => {
+            if (!bounds.contains(group.coordinates)) return;
+
+            const marker = new maplibregl.Marker({
+                color: "#7c896d",
+            })
+                .setLngLat(group.coordinates)
+                .addTo(map);
+
+            const markerElement = marker.getElement();
+            markerElement.style.cursor = "pointer";
+
+            const label = document.createElement("div");
+            label.textContent = group.name;
+
+            Object.assign(label.style, {
+                display: "none",
+                position: "absolute",
+                bottom: "42px",
+                left: "50%",
+                transform: "translateX(-50%)",
+                whiteSpace: "nowrap",
+                background: "#E5E7DD",
+                color: "#343832",
+                padding: "9px 14px",
+                borderRadius: "4px",
+                fontFamily: '"Helvetica Neue", Arial, sans-serif',
+                fontSize: "13px",
+                pointerEvents: "none",
+            });
+
+            markerElement.appendChild(label);
+
+            markerElement.addEventListener("click", (event) => {
+                event.stopPropagation();
+
+                onLocationSelectRef.current(group);
+
+                label.style.display =
+                    label.style.display === "block" ? "none" : "block";
+            });
+
+            markersRef.current.push(marker);
+        });
     }, [memories, cityName]);
 
     return (
