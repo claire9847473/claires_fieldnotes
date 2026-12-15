@@ -398,8 +398,8 @@ export default function MapCanvas({
             try {
                 const [provinceResponse, cityResponse] =
                     await Promise.all([
-                        fetch("/data/china-provinces.geojson"),
-                        fetch("/data/china-cities.geojson"),
+                        fetch(`${process.env.NODE_ENV === "production" ? "/claires_fieldnotes" : ""}/data/china-provinces.geojson`),
+                        fetch(`${process.env.NODE_ENV === "production" ? "/claires_fieldnotes" : ""}/data/china-cities.geojson`),
                     ]);
 
                 if (!provinceResponse.ok || !cityResponse.ok) {
